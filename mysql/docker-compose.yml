@@ -1,0 +1,56 @@
+# 单机生产级 MySQL（个人网站场景）
+# 要点：
+#   1. 密码通过 .env 注入，不落仓库
+#   2. 仅监听 127.0.0.1:3306，公网无法直连；容器应用走 mysql-net
+#   3. 应用使用独立账号，不用 root；数据目录持久化
+
+name: mysql
+
+services:
+  mysql:
+    # 基于官方镜像加一层，把 my.cnf 以 644 复制进去。
+    # 原因：Windows Docker Desktop 下 bind mount 的文件是 0777，
+    # MySQL 会以 "World-writable config file ... is ignored" 为由忽略配置。
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: personal-site-mysql:8.4
+    container_name: mysql
+    hostname: mysql
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # 以下变量只在首次初始化（data 为空）时生效，之后改 .env 不会改数据库密码
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先复制 .env.example 为 .env 并设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-site}
+      MYSQL_USER: ${MYSQL_USER:-site}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请先复制 .env.example 为 .env 并设置 MYSQL_PASSWORD}
+    ports:
+      # 只绑定本机回环。容器应用不要用这个端口，走 mysql-net 访问 mysql:3306
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - ./data:/var/lib/mysql
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    # 给 InnoDB 缓冲池、连接和排序留出空间
+    mem_limit: 1g
+    # 给 InnoDB 优雅关闭、刷盘的时间
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    # 固定网络名，方便其他 compose 项目以 external 方式接入
+    name: mysql-net

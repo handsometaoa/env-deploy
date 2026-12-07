@@ -1,0 +1,6 @@
+# 构建上下文只包含 Dockerfile 和 conf/my.cnf
+.env
+data/
+logs/
+backup/
+README.md
