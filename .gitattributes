@@ -7,6 +7,7 @@ Dockerfile     text eol=lf
 *.sh     text eol=lf
 *.conf   text eol=lf
 *.cnf    text eol=lf
+*.template text eol=lf
 *.yml    text eol=lf
 *.yaml   text eol=lf
 *.md     text eol=lf

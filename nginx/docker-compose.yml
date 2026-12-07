@@ -1,0 +1,54 @@
+# 单机生产级 Nginx 反向代理（个人网站场景）
+# 要点：
+#   1. 只有 Nginx 对公网开放 80/443，其他服务继续只绑 127.0.0.1
+#   2. 网站容器加入 web-net，Nginx 用服务名反代，不写 IP
+#   3. 配置放 templates/，由官方镜像的 envsubst 在启动时渲染
+
+name: nginx
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    container_name: nginx
+    hostname: nginx
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # 网站容器在 web-net 中的服务名和端口
+      APP_HOST: ${APP_HOST:-web}
+      APP_PORT: ${APP_PORT:-3000}
+      # 对外域名；没有域名先用 _
+      SERVER_NAME: ${SERVER_NAME:-_}
+      # Let's Encrypt 证书目录名，通常等于主域名
+      CERT_NAME: ${CERT_NAME:-example.com}
+    ports:
+      # 唯一需要公网访问的服务
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./templates:/etc/nginx/templates:ro
+      - ./certbot/www:/var/www/certbot:ro
+      # 启用 HTTPS 后取消注释（使用宿主机 certbot 的默认目录）
+      # - /etc/letsencrypt:/etc/letsencrypt:ro
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    mem_limit: 256m
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    # 网站容器以 external 方式加入这个网络
+    name: web-net
