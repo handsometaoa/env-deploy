@@ -1,22 +1,35 @@
-# 设置Elasticsearch节点的发现类型为单节点
-discovery.type: "single-node"
-# 尝试锁定内存，以防止被交换到磁盘
-bootstrap.memory_lock: true
-# Elasticsearch在所有可用网络接口上侦听，可以从任何地址访问
+# 单机生产级 Elasticsearch 配置（个人网站）
+# 密码不在本文件配置，由 compose 的 ELASTIC_PASSWORD 环境变量初始化。
+
+cluster.name: personal-site-es
+node.name: es-node-1
+
+# 单节点模式：不参与选主，避免单节点集群出现 red 状态
+discovery.type: single-node
+
+# 容器内监听所有网卡；外部可见性由 compose 的 127.0.0.1 端口绑定控制
 network.host: 0.0.0.0
-# Elasticsearch HTTP API的监听端口
 http.port: 9200
-# Elasticsearch节点之间通信的TCP端口
-transport.tcp.port: 9300
-# Elasticsearch日志文件的输出路径
-path.logs: /usr/share/elasticsearch/logs
-# 启用跨域资源共享（CORS）支持
-http.cors.enabled: true
-# 允许来自任何源的跨域请求
-http.cors.allow-origin: "*"
-# 启用Elasticsearch安全性功能
+
+# 数据目录，对应 compose 的 ./data 挂载
+path.data: /usr/share/elasticsearch/data
+
+# 锁定内存，避免被交换到磁盘；依赖 compose 的 ulimits.memlock
+bootstrap.memory_lock: true
+
+# 安全：开启认证，关闭 HTTP / Transport TLS。
+# 仅适用于“只通过 127.0.0.1 或 Docker 内网访问”的单机场景。
+# 如果要跨机器访问，必须启用 TLS，或放在带 HTTPS 的反向代理之后。
 xpack.security.enabled: true
-# 允许包含 Authorization 头的跨域请求
-http.cors.allow-headers: Authorization
-# 启用节点之间传输层安全性（TLS/SSL）
-xpack.security.transport.ssl.enabled: true
+xpack.security.http.ssl.enabled: false
+xpack.security.transport.ssl.enabled: false
+xpack.security.enrollment.enabled: false
+
+# 个人站一般不用机器学习，关闭以节省内存
+xpack.ml.enabled: false
+
+# 禁止用通配符删除索引，必须写完整索引名
+action.destructive_requires_name: true
+
+# 不启用 CORS：不要让浏览器直连 ES，统一走网站后端
+http.cors.enabled: false

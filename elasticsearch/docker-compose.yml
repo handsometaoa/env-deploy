@@ -1,22 +1,55 @@
-version: '3.3'
-networks:
-  es:
+# 单机生产级 Elasticsearch（个人网站场景）
+# 要点：
+#   1. 密码通过 .env 的 ELASTIC_PASSWORD 注入，不落仓库
+#   2. 仅监听 127.0.0.1:9200，公网无法直连；容器应用走 es-net
+#   3. 单节点模式 + 内存锁定 + 数据目录持久化
+
+name: elasticsearch
+
 services:
   elasticsearch:
-    image: elasticsearch:7.13.3
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.8
     container_name: elasticsearch
-    privileged: true
+    hostname: elasticsearch
+    restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-      LANG: en_US.UTF-8
-      cluster.name: elasticsearch # 设置集群名称为elasticsearch
-      ES_JAVA_OPTS: "-Xms256m -Xmx256m" # 设置使用 JVM 内存大小
-    volumes:
-      - "./data:/usr/share/elasticsearch/data:rw"
-      - "./config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml"
-      - "./logs:/usr/share/elasticsearch/logs:rw"
+      # 首次启动时用于初始化 elastic 用户密码；初始化后修改 .env 不会自动改密码
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?请先复制 .env.example 为 .env 并设置 ELASTIC_PASSWORD}
+      # 堆内存固定，Xms 必须等于 Xmx；2G 内存服务器建议改成 512m
+      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
     ports:
-      - 9200:9200
-      - 9300:9300
-    networks:
-      - es
+      # 只绑定本机回环。容器应用不要用这个端口，走 es-net 访问 elasticsearch:9200
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - ./config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+      - ./data:/usr/share/elasticsearch/data
+    ulimits:
+      # 配合 bootstrap.memory_lock: true，防止堆内存被换出
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65535
+        hard: 65535
+    # 必须大于堆内存，给 Lucene、堆外内存留余量
+    mem_limit: 2g
+    mem_swappiness: 0
+    # 给 ES 留出优雅关闭、刷盘的时间
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS --max-time 5 -u \"elastic:$$ELASTIC_PASSWORD\" http://localhost:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    # 固定网络名，方便其他 compose 项目以 external 方式接入
+    name: es-net
