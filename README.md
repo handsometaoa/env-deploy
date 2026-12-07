@@ -307,7 +307,8 @@ env-deploy/
 │   ├── .env.example
 │   └── run.sh
 ├── docs/
-│   └── linux-commands.md   # 常用 Linux 命令速查
+│   ├── linux-commands.md    # 常用 Linux 命令速查
+│   └── react-deployment.md  # React 部署指南
 ├── .gitattributes
 └── README.md
 ```
@@ -323,6 +324,7 @@ env-deploy/
 | [beszel/README.md](beszel/README.md) | 资源监控部署、Unix socket 接入、备份与升级 |
 | [redis/docs/networking.md](redis/docs/networking.md) | `bind`、`ports`、`127.0.0.1` 与容器网络 |
 | [docs/linux-commands.md](docs/linux-commands.md) | 服务器日常命令、Docker 运维、危险命令清单 |
+| [docs/react-deployment.md](docs/react-deployment.md) | React SPA/SSR 部署、Nginx 缓存、安全头与排错 |
 
 ## 贡献
 
