@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
+# 部署 / 更新 Redis（Docker Compose v2）
+set -euo pipefail
+cd "$(dirname "$0")"
 
-echo "stop container"
-docker stop redis
+if [ ! -f .env ]; then
+  echo "缺少 .env：请先执行 cp .env.example .env 并设置 REDIS_PASSWORD" >&2
+  exit 1
+fi
 
-echo "del container"
-docker rm redis
-
-docker-compose -f ./docker-compose.yml up -d
-
-echo 'process over !'
+docker compose up -d
+docker compose ps

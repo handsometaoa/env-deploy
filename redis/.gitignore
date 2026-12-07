@@ -1,0 +1,6 @@
+.env
+data/
+backup/
+*.rdb
+*.aof
+appendonlydir/

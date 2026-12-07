@@ -1,17 +1,52 @@
-version: '3.3'
+# 单机生产级 Redis（个人网站场景）
+# 要点：
+#   1. 密码通过 .env 的 REDIS_PASSWORD 注入，不落仓库
+#   2. 端口只绑定 127.0.0.1，公网无法直连；其他容器走 redis-net
+#   3. AOF(everysec) + RDB 双持久化，数据目录 ./data 需纳入备份
+
+name: redis
+
 services:
   redis:
-    image: redis:7.0.12
-    restart: always
-    hostname: redis
+    image: redis:7.4-alpine
     container_name: redis
-    privileged: true
-    ports:
-      - 6379:6379
+    hostname: redis
+    restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请先复制 .env.example 为 .env 并设置 REDIS_PASSWORD}
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --requirepass
+      - ${REDIS_PASSWORD:?请先复制 .env.example 为 .env 并设置 REDIS_PASSWORD}
+    ports:
+      # 仅本机可访问。若网站应用也在 Docker 中，可删掉 ports，直接通过 redis-net 访问 redis:6379
+      - "127.0.0.1:6379:6379"
     volumes:
+      - ./conf/redis.conf:/usr/local/etc/redis/redis.conf:ro
       - ./data:/data
-      - ./conf/redis.config:/etc/redis/redis.config
-      - ./logs:/var/log/redis
-    command: ["redis-server","/etc/redis/redis.config"]
+    ulimits:
+      nofile:
+        soft: 10032
+        hard: 10032
+    # 必须大于 redis.conf 中的 maxmemory，给 BGSAVE fork 的 COW 留余量
+    mem_limit: 512m
+    # 给 Redis 留出处理 SIGTERM、落盘的时间
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    # 固定网络名，方便其他 compose 项目以 external 方式接入
+    name: redis-net
