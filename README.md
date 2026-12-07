@@ -308,7 +308,8 @@ env-deploy/
 │   └── run.sh
 ├── docs/
 │   ├── linux-commands.md    # 常用 Linux 命令速查
-│   └── react-deployment.md  # React 部署指南
+│   ├── react-deployment.md  # React 部署指南
+│   └── app-automated-deployment.md  # 前后端 CI/CD
 ├── .gitattributes
 └── README.md
 ```
@@ -325,6 +326,7 @@ env-deploy/
 | [redis/docs/networking.md](redis/docs/networking.md) | `bind`、`ports`、`127.0.0.1` 与容器网络 |
 | [docs/linux-commands.md](docs/linux-commands.md) | 服务器日常命令、Docker 运维、危险命令清单 |
 | [docs/react-deployment.md](docs/react-deployment.md) | React SPA/SSR 部署、Nginx 缓存、安全头与排错 |
+| [docs/app-automated-deployment.md](docs/app-automated-deployment.md) | 前后端 CI/CD 选型、镜像发布、回滚与数据库迁移 |
 
 ## 贡献
 
