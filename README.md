@@ -1,6 +1,6 @@
 # env-deploy
 
-> 个人网站单机生产环境的 Docker Compose 部署模板：Nginx · Redis · MySQL · Elasticsearch
+> 个人网站单机生产环境的 Docker Compose 部署模板：Nginx · Redis · MySQL · Elasticsearch · Beszel
 
 [![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 [![Docker Compose](https://img.shields.io/badge/Docker_Compose-v2-2496ED?style=flat-square&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
@@ -8,6 +8,7 @@
 [![Redis](https://img.shields.io/badge/Redis-7.4-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.4_LTS-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Elasticsearch](https://img.shields.io/badge/Elasticsearch-8.19-005571?style=flat-square&logo=elasticsearch&logoColor=white)](https://www.elastic.co/)
+[![Beszel](https://img.shields.io/badge/Beszel-0.21.2-2E7D32?style=flat-square)](https://beszel.dev/)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04_%7C_24.04-E95420?style=flat-square&logo=ubuntu&logoColor=white)](https://ubuntu.com/)
 
 一套面向单台 VPS 的部署配置。每个服务独立成一个 Compose 项目，默认只监听 `127.0.0.1`，只有 Nginx 对公网开放；密码、数据、备份和升级路径都按生产环境的最小要求组织。
@@ -36,10 +37,11 @@
 - **独立生命周期**：每个服务单独启停、单独备份、单独升级，互不牵连。
 - **安全默认值**：密码不落仓库、应用独立账号、关闭危险命令和 CORS、提供 TLS 接入路径。
 - **可运维**：healthcheck、`restart: unless-stopped`、日志轮转、优雅停止、资源上限。
+- **轻量监控**：可选的 Beszel，看 CPU/内存/磁盘/网络和容器指标，不依赖 Prometheus。
 - **配置即代码**：Compose、Nginx 模板、MySQL/Redis/ES 配置全部可 review、可回滚。
 - **中文文档**：每个服务有独立 README，另有容器网络原理和 Linux 命令速查。
 
-**不包含**：高可用、集群、主从、监控告警平台、CI/CD、可视化管理面板。需要这些能力时，应在此基础上另行搭建。
+**不包含**：高可用、集群、主从、完整可观测性平台（日志聚合、分布式追踪）、CI/CD。需要这些能力时，应在此基础上另行搭建。
 
 ## 架构
 
@@ -56,6 +58,7 @@ flowchart LR
 - 网站容器加入 `web-net`，通过 Docker DNS 用 `web:3000` 这类服务名访问。
 - 网站再分别加入 `redis-net`、`mysql-net`、`es-net`，访问对应基础设施。
 - 如果网站是静态站，Nginx 可以直接托管文件，不需要网站容器。
+- Beszel 是旁路监控，不参与请求链路；通过只读 Docker socket 读取容器指标，面板只绑本机。
 
 ## 服务
 
@@ -65,6 +68,7 @@ flowchart LR
 | Redis | `redis:7.4-alpine` | 缓存、会话 | `127.0.0.1:6379` | `redis-net` | [README](redis/README.md) |
 | MySQL | `mysql:8.4`（LTS） | 业务数据库 | `127.0.0.1:3306` | `mysql-net` | [README](mysql/README.md) |
 | Elasticsearch | `8.19.8` | 全文搜索 | `127.0.0.1:9200` | `es-net` | [README](elasticsearch/README.md) |
+| Beszel | `0.21.2` | 资源监控 | `127.0.0.1:8090` | host + bridge | [README](beszel/README.md) |
 
 版本策略：
 
@@ -72,6 +76,7 @@ flowchart LR
 - MySQL 使用 8.4 LTS；`mysql:8.4` 会跟随 LTS 补丁，需要完全可复现时固定到具体版本。
 - Elasticsearch 固定到 `8.19.8`，升级前先确认客户端兼容。
 - Nginx 跟随 `stable-alpine`；需要可复现时固定具体版本。
+- Beszel Hub/Agent 固定同一版本（当前 `0.21.2`），不要只升级其中一个。
 
 ## 环境要求
 
@@ -79,7 +84,7 @@ flowchart LR
 | --- | --- |
 | 系统 | Linux，推荐 Ubuntu 22.04 / 24.04 |
 | Docker | Docker Engine + Docker Compose v2（`docker compose`） |
-| 内存 | 全部服务同时运行建议 4 GB 起，8 GB 更从容 |
+| 内存 | 建议 8 GB；4 GB 需下调各服务内存 |
 | 磁盘 | 建议 20 GB 以上（镜像、索引、数据库、备份） |
 | 架构 | x86_64；ARM64 需确认各镜像可用 |
 | 域名 | 可选；配置 HTTPS 时需要 |
@@ -92,6 +97,7 @@ flowchart LR
 | Redis | 512m | `maxmemory 256mb` |
 | MySQL | 1g | `innodb_buffer_pool_size 256M` |
 | Elasticsearch | 2g | JVM 堆 `1g` |
+| Beszel | 256m + 128m | Hub / Agent |
 
 内存不足时，优先下调 Elasticsearch 堆和 MySQL 缓冲池，或不要把所有服务放在同一台机器上。
 
@@ -142,6 +148,7 @@ docker compose ps
 | Redis | `REDIS_PASSWORD` | `cd redis && ./run.sh` |
 | MySQL | `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD` | `cd mysql && ./run.sh` |
 | Elasticsearch | `ELASTIC_PASSWORD` | `cd elasticsearch && ./run.sh` |
+| Beszel | `BESZEL_KEY`、`BESZEL_TOKEN`（第二步） | `cd beszel && ./run.sh`，配置后 `./run.sh agent` |
 
 > 使用 Nginx 时先启动它，它会创建 `web-net`；网站容器再以 external 网络加入。也可以在启动网站前手动执行 `docker network create web-net`。
 
@@ -181,6 +188,7 @@ Nginx
 - MySQL：网站使用独立账号，关闭 X Protocol 和 `local_infile`。
 - Elasticsearch：开启认证、关闭 CORS、禁止通配符删除索引。
 - Nginx：隐藏版本号、限制请求体大小、TLS 段落和 certbot 流程已就绪。
+- Beszel：面板只绑 `127.0.0.1`，Agent 不开放 TCP 端口，Docker socket 只读挂载。
 - 所有服务：日志轮转、资源上限、不使用 `privileged` 模式。
 
 调试远程服务时不要开放公网端口，使用 SSH 隧道：
@@ -231,6 +239,7 @@ docker compose up -d --force-recreate
 | Redis | `BGSAVE` 后复制 `dump.rdb`，或停止容器后冷备 `data/` |
 | MySQL | `mysqldump --single-transaction --routines --triggers --events` |
 | Elasticsearch | 快照 API，或停止容器后冷备 `data/` |
+| Beszel | 停止 Hub 后打包 `beszel_data/` 和 `.env`（含 KEY/TOKEN） |
 | Nginx | 配置在仓库中；TLS 证书在宿主机的 `/etc/letsencrypt` |
 
 原则：
@@ -293,6 +302,10 @@ env-deploy/
 │   ├── config/elasticsearch.yml
 │   ├── .env.example
 │   └── run.sh
+├── beszel/                 # 资源监控
+│   ├── docker-compose.yml
+│   ├── .env.example
+│   └── run.sh
 ├── docs/
 │   └── linux-commands.md   # 常用 Linux 命令速查
 ├── .gitattributes
@@ -307,6 +320,7 @@ env-deploy/
 | [redis/README.md](redis/README.md) | 持久化、备份、内存策略、生产命令限制 |
 | [mysql/README.md](mysql/README.md) | 初始化账号、备份恢复、字符集、内存调优 |
 | [elasticsearch/README.md](elasticsearch/README.md) | 单节点安全配置、磁盘/内存、备份与升级 |
+| [beszel/README.md](beszel/README.md) | 资源监控部署、Unix socket 接入、备份与升级 |
 | [redis/docs/networking.md](redis/docs/networking.md) | `bind`、`ports`、`127.0.0.1` 与容器网络 |
 | [docs/linux-commands.md](docs/linux-commands.md) | 服务器日常命令、Docker 运维、危险命令清单 |
 

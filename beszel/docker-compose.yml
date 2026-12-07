@@ -1,0 +1,64 @@
+# 单机 Beszel 监控（Docker Compose）
+# Hub 提供 Web 面板，Agent 采集宿主机和容器指标。
+# Agent 默认不启动，先在面板添加系统拿到 KEY/TOKEN，再执行 ./run.sh agent。
+
+name: beszel
+
+services:
+  beszel:
+    image: henrygd/beszel:0.21.2
+    container_name: beszel
+    hostname: beszel
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      # 浏览器实际访问地址；用 SSH 隧道时保持默认
+      APP_URL: ${APP_URL:-http://127.0.0.1:8090}
+    ports:
+      # 面板只绑定本机，不要直接暴露公网
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - ./beszel_data:/beszel_data
+      # Hub 通过 Unix socket 连接 Agent，不开放 Agent TCP 端口
+      - ./beszel_socket:/beszel_socket
+    mem_limit: 256m
+    stop_grace_period: 10s
+    healthcheck:
+      test: ["CMD", "/beszel", "health", "--url=http://127.0.0.1:8090"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  beszel-agent:
+    image: henrygd/beszel-agent:0.21.2
+    container_name: beszel-agent
+    restart: unless-stopped
+    # 首次只启动 Hub；配置好 KEY/TOKEN 后：./run.sh agent
+    profiles: ["agent"]
+    # Agent 需要读取宿主机网络和系统指标
+    network_mode: host
+    environment:
+      TZ: Asia/Shanghai
+      # 通过共享目录里的 Unix socket 与 Hub 通信
+      LISTEN: /beszel_socket/beszel.sock
+      HUB_URL: ${HUB_URL:-http://127.0.0.1:8090}
+      KEY: ${BESZEL_KEY:-}
+      TOKEN: ${BESZEL_TOKEN:-}
+    volumes:
+      - ./beszel_agent_data:/var/lib/beszel-agent
+      - ./beszel_socket:/beszel_socket
+      # 读取容器指标，只读挂载
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 128m
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
