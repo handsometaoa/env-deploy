@@ -1,107 +1,110 @@
 # env-deploy
 
-个人网站单机生产环境的 Docker Compose 部署配置。
+> 个人网站单机生产环境的 Docker Compose 部署模板：Nginx · Redis · MySQL · Elasticsearch
 
-每个服务是一个独立的 Compose 项目，可以单独启停、单独备份、单独升级。除 Nginx 的 `80/443` 外，所有服务默认只监听 `127.0.0.1`，公网无法直连；容器之间通过固定命名的 Docker 网络访问。
+[![Docker](https://img.shields.io/badge/Docker-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
+[![Docker Compose](https://img.shields.io/badge/Docker_Compose-v2-2496ED?style=flat-square&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+[![Nginx](https://img.shields.io/badge/Nginx-stable-009639?style=flat-square&logo=nginx&logoColor=white)](https://nginx.org/)
+[![Redis](https://img.shields.io/badge/Redis-7.4-DC382D?style=flat-square&logo=redis&logoColor=white)](https://redis.io/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.4_LTS-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://www.mysql.com/)
+[![Elasticsearch](https://img.shields.io/badge/Elasticsearch-8.19-005571?style=flat-square&logo=elasticsearch&logoColor=white)](https://www.elastic.co/)
+[![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04_%7C_24.04-E95420?style=flat-square&logo=ubuntu&logoColor=white)](https://ubuntu.com/)
 
-## 服务一览
+一套面向单台 VPS 的部署配置。每个服务独立成一个 Compose 项目，默认只监听 `127.0.0.1`，只有 Nginx 对公网开放；密码、数据、备份和升级路径都按生产环境的最小要求组织。
 
-| 服务 | 目录 | 镜像 | 端口 | 网络名 | 用途 |
-| --- | --- | --- | --- | --- | --- |
-| Nginx | [`nginx/`](nginx/README.md) | `nginx:stable-alpine` | `80` / `443`（公网） | `web-net` | TLS、反向代理 |
-| Redis | [`redis/`](redis/README.md) | `redis:7.4-alpine` | `127.0.0.1:6379` | `redis-net` | 缓存、会话 |
-| MySQL | [`mysql/`](mysql/README.md) | `mysql:8.4`（自定义镜像） | `127.0.0.1:3306` | `mysql-net` | 业务数据库 |
-| Elasticsearch | [`elasticsearch/`](elasticsearch/README.md) | `docker.elastic.co/...:8.19.8` | `127.0.0.1:9200` | `es-net` | 全文搜索 |
+## 目录
 
-## 目录结构
+- [特性](#特性)
+- [架构](#架构)
+- [服务](#服务)
+- [环境要求](#环境要求)
+- [快速开始](#快速开始)
+- [配置约定](#配置约定)
+- [安全模型](#安全模型)
+- [日常运维](#日常运维)
+- [备份与恢复](#备份与恢复)
+- [常见问题](#常见问题)
+- [项目结构](#项目结构)
+- [文档](#文档)
+- [贡献](#贡献)
+- [许可证](#许可证)
 
-```text
-env-deploy/
-├── nginx/
-│   ├── docker-compose.yml
-│   ├── templates/default.conf.template
-│   ├── .env.example
-│   ├── run.sh
-│   └── README.md
-├── redis/
-│   ├── docker-compose.yml
-│   ├── conf/redis.conf
-│   ├── docs/networking.md    # 容器网络与 127.0.0.1 原理
-│   ├── .env.example
-│   ├── run.sh
-│   └── README.md
-├── mysql/
-│   ├── docker-compose.yml
-│   ├── Dockerfile
-│   ├── conf/my.cnf
-│   ├── .env.example
-│   ├── run.sh
-│   └── README.md
-├── elasticsearch/
-│   ├── docker-compose.yml
-│   ├── config/elasticsearch.yml
-│   ├── .env.example
-│   ├── run.sh
-│   └── README.md
-└── .gitattributes
+## 特性
+
+- **单机生产基线**：单节点但按生产标准配置，不依赖 Swarm、Kubernetes 或云托管。
+- **最小暴露面**：只有 Nginx 发布 `80/443`；Redis、MySQL、Elasticsearch 全部绑定回环地址。
+- **独立生命周期**：每个服务单独启停、单独备份、单独升级，互不牵连。
+- **安全默认值**：密码不落仓库、应用独立账号、关闭危险命令和 CORS、提供 TLS 接入路径。
+- **可运维**：healthcheck、`restart: unless-stopped`、日志轮转、优雅停止、资源上限。
+- **配置即代码**：Compose、Nginx 模板、MySQL/Redis/ES 配置全部可 review、可回滚。
+- **中文文档**：每个服务有独立 README，另有容器网络原理和 Linux 命令速查。
+
+**不包含**：高可用、集群、主从、监控告警平台、CI/CD、可视化管理面板。需要这些能力时，应在此基础上另行搭建。
+
+## 架构
+
+```mermaid
+flowchart LR
+    U[Internet] -->|80 / 443| N[Nginx]
+    N -->|web-net| A[Website]
+    A -->|redis-net| R[(Redis)]
+    A -->|mysql-net| M[(MySQL)]
+    A -->|es-net| E[(Elasticsearch)]
 ```
 
-## 共同约定
+- Nginx 是唯一公网入口，负责 TLS、静态文件和反向代理。
+- 网站容器加入 `web-net`，通过 Docker DNS 用 `web:3000` 这类服务名访问。
+- 网站再分别加入 `redis-net`、`mysql-net`、`es-net`，访问对应基础设施。
+- 如果网站是静态站，Nginx 可以直接托管文件，不需要网站容器。
 
-- **单机、单节点**：不使用集群、主从或 Sentinel。
-- **只绑定回环地址**：除 Nginx 的 `80/443` 外，所有 `ports` 都是 `127.0.0.1:xxxx`，公网不可达；云安全组只开放 22/80/443。
-- **容器间用服务名**：应用容器接入对应网络后，用 `redis:6379`、`mysql:3306`、`elasticsearch:9200`，不要写 IP。
-- **密码放 `.env`**：`.env` 已被 git 忽略；缺失时 Compose 会直接报错，不会以无密码状态启动。
-- **数据持久化**：各服务数据在自身目录的 `data/` 下，需要纳入备份。
-- **统一运维能力**：`restart: unless-stopped`、healthcheck、日志轮转、`stop_grace_period`。
-- **不做多余提权**：没有 `privileged: true`，不发布无关端口。
-- **LF 换行**：`.gitattributes` 强制文本文件使用 LF，避免 Windows 上传到 Linux 后 `run.sh` 出现 `bash\r`。
+## 服务
+
+| 服务 | 版本 | 职责 | 对外暴露 | 网络 | 文档 |
+| --- | --- | --- | --- | --- | --- |
+| Nginx | `nginx:stable-alpine` | TLS、反向代理、静态文件 | `80`、`443` | `web-net` | [README](nginx/README.md) |
+| Redis | `redis:7.4-alpine` | 缓存、会话 | `127.0.0.1:6379` | `redis-net` | [README](redis/README.md) |
+| MySQL | `mysql:8.4`（LTS） | 业务数据库 | `127.0.0.1:3306` | `mysql-net` | [README](mysql/README.md) |
+| Elasticsearch | `8.19.8` | 全文搜索 | `127.0.0.1:9200` | `es-net` | [README](elasticsearch/README.md) |
+
+版本策略：
+
+- Redis 跟随 7.4 系列的小版本补丁。
+- MySQL 使用 8.4 LTS；`mysql:8.4` 会跟随 LTS 补丁，需要完全可复现时固定到具体版本。
+- Elasticsearch 固定到 `8.19.8`，升级前先确认客户端兼容。
+- Nginx 跟随 `stable-alpine`；需要可复现时固定具体版本。
+
+## 环境要求
+
+| 项目 | 要求 |
+| --- | --- |
+| 系统 | Linux，推荐 Ubuntu 22.04 / 24.04 |
+| Docker | Docker Engine + Docker Compose v2（`docker compose`） |
+| 内存 | 全部服务同时运行建议 4 GB 起，8 GB 更从容 |
+| 磁盘 | 建议 20 GB 以上（镜像、索引、数据库、备份） |
+| 架构 | x86_64；ARM64 需确认各镜像可用 |
+| 域名 | 可选；配置 HTTPS 时需要 |
+
+资源默认上限：
+
+| 服务 | `mem_limit` | 关键参数 |
+| --- | --- | --- |
+| Nginx | 256m | 反向代理和 TLS |
+| Redis | 512m | `maxmemory 256mb` |
+| MySQL | 1g | `innodb_buffer_pool_size 256M` |
+| Elasticsearch | 2g | JVM 堆 `1g` |
+
+内存不足时，优先下调 Elasticsearch 堆和 MySQL 缓冲池，或不要把所有服务放在同一台机器上。
 
 ## 快速开始
 
-要求 Docker Compose v2（`docker compose`，不是旧的 `docker-compose`）。
-
-以 Redis 为例，其他服务同理：
+### 1. 获取代码
 
 ```bash
-cd redis
-cp .env.example .env
-
-# 按该服务 README 的说明生成并填写密码
-openssl rand -hex 32
-
-chmod 600 .env
-./run.sh
-docker compose ps
+git clone https://github.com/handsometaoa/env-deploy.git
+cd env-deploy
 ```
 
-各服务需要填写的变量：
-
-| 服务 | `.env` 变量 |
-| --- | --- |
-| Nginx | `APP_HOST`、`APP_PORT`、`SERVER_NAME`、`CERT_NAME` |
-| Redis | `REDIS_PASSWORD` |
-| MySQL | `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD`（以及可选的 `MYSQL_DATABASE`、`MYSQL_USER`） |
-| Elasticsearch | `ELASTIC_PASSWORD` |
-
-详细说明见各目录下的 `README.md`。
-
-## 服务器部署建议
-
-### 目录
-
-推荐放在 `/opt` 下，例如：
-
-```text
-/opt/env-deploy/
-├── redis/
-├── mysql/
-└── elasticsearch/
-```
-
-**直接在服务器上 `git clone` / `git pull`**，不要在 Windows 上编辑后再上传，否则容易带进 CRLF 换行。
-
-### 宿主机初始化
+### 2. 初始化宿主机
 
 Elasticsearch 必须先设置：
 
@@ -111,125 +114,220 @@ echo 'vm.max_map_count=262144' | sudo tee -a /etc/sysctl.conf
 sudo sysctl -p
 ```
 
-可选（Redis / 数据库性能与稳定性）：
+Redis 可选优化：
 
 ```bash
-# Redis：允许内存过量分配，避免 BGSAVE fork 失败
 sudo sysctl -w vm.overcommit_memory=1
 echo 'vm.overcommit_memory=1' | sudo tee -a /etc/sysctl.conf
-
-# 关闭透明大页，降低 fork 延迟
-echo never | sudo tee /sys/kernel/mm/transparent_hugepage/enabled
 ```
 
-### 资源规划
+### 3. 启动服务
 
-各服务的默认上限：
-
-| 服务 | `mem_limit` | 关键内存参数 | 说明 |
-| --- | --- | --- | --- |
-| Nginx | 256m | — | 反代和 TLS，内存需求很小 |
-| Redis | 512m | `maxmemory 256mb` | 纯缓存场景 |
-| MySQL | 1g | `innodb_buffer_pool_size 256M` | 小数据量够用 |
-| Elasticsearch | 2g | 堆 `1g` | 需要 `vm.max_map_count` |
-
-全部同时运行时，建议服务器至少 **4 GB 内存**；低于 4 GB 时优先下调 Elasticsearch 堆和 MySQL 缓冲池，或不要在同一台机器上跑全部服务。8 GB 会更从容。
-
-### 启动顺序
-
-服务之间没有依赖，可以按任意顺序启动。Nginx 会创建 `web-net`，网站容器需要加入它，所以先启动 Nginx（或提前 `docker network create web-net`），再启动其他服务和网站应用：
+每个服务都需要先准备 `.env`（Nginx 有默认值，可选用）。以 Redis 为例：
 
 ```bash
-cd /opt/env-deploy/nginx && ./run.sh
-cd /opt/env-deploy/redis && ./run.sh
-cd /opt/env-deploy/mysql && ./run.sh
-cd /opt/env-deploy/elasticsearch && ./run.sh
+cd redis
+cp .env.example .env
+openssl rand -hex 32      # 填入 .env 的 REDIS_PASSWORD
+chmod 600 .env
+./run.sh
+docker compose ps
 ```
 
-## 应用连接速查
+其他服务的变量和步骤见各自 README：
 
-| 应用运行位置 | Redis | MySQL | Elasticsearch |
-| --- | --- | --- | --- |
-| 宿主机 | `127.0.0.1:6379` | `127.0.0.1:3306` | `http://127.0.0.1:9200` |
-| Docker 容器（接入对应网络） | `redis:6379` | `mysql:3306` | `http://elasticsearch:9200` |
+| 服务 | 关键变量 | 启动 |
+| --- | --- | --- |
+| Nginx | `APP_HOST`、`APP_PORT`、`SERVER_NAME`、`CERT_NAME` | `cd nginx && ./run.sh` |
+| Redis | `REDIS_PASSWORD` | `cd redis && ./run.sh` |
+| MySQL | `MYSQL_ROOT_PASSWORD`、`MYSQL_PASSWORD` | `cd mysql && ./run.sh` |
+| Elasticsearch | `ELASTIC_PASSWORD` | `cd elasticsearch && ./run.sh` |
 
-凭据分别来自各服务的 `.env`。Elasticsearch 和 MySQL 的应用账号建议单独创建，不要使用 `elastic` / `root`。
+> 使用 Nginx 时先启动它，它会创建 `web-net`；网站容器再以 external 网络加入。也可以在启动网站前手动执行 `docker network create web-net`。
 
-公网入口统一走 Nginx：`http://服务器IP` 或 `https://域名`。不要把 `6379` / `3306` / `9200` 发布到公网。
+## 配置约定
 
-容器网络、`127.0.0.1`、`bind` 与 `ports` 的完整解释见 [redis/docs/networking.md](redis/docs/networking.md)。
+| 约定 | 说明 |
+| --- | --- |
+| **只绑定回环** | 除 Nginx 的 `80/443` 外，所有端口都是 `127.0.0.1:xxxx` |
+| **容器用服务名** | `redis:6379`、`mysql:3306`、`elasticsearch:9200`，不写容器 IP |
+| **密码进 `.env`** | `.env` 已被 git 忽略；缺少必填变量时 Compose 直接报错 |
+| **数据在 `./data`** | 每个服务独立目录，纳入备份 |
+| **统一运维能力** | healthcheck、`restart: unless-stopped`、日志轮转、`stop_grace_period` |
+| **不做多余提权** | 不使用 `privileged: true`，不发布无关端口 |
+| **LF 换行** | `.gitattributes` 强制文本文件使用 LF，避免 `bash\r` |
 
-## 通用运维
+MySQL 和 Elasticsearch 的初始化变量只在数据目录为空时生效，之后改 `.env` 不会自动修改已初始化的账号密码。详见各服务 README。
+
+## 安全模型
+
+默认只开放一个入口：
+
+```text
+Internet
+   │  80 / 443
+   ▼
+Nginx
+   │  内部 Docker 网络
+   ├── Website
+   ├── Redis     127.0.0.1:6379
+   ├── MySQL     127.0.0.1:3306
+   └── ES        127.0.0.1:9200
+```
+
+内置的安全措施：
+
+- Redis：密码认证、禁用 `FLUSHALL` / `FLUSHDB` / `KEYS` / `DEBUG`。
+- MySQL：网站使用独立账号，关闭 X Protocol 和 `local_infile`。
+- Elasticsearch：开启认证、关闭 CORS、禁止通配符删除索引。
+- Nginx：隐藏版本号、限制请求体大小、TLS 段落和 certbot 流程已就绪。
+- 所有服务：日志轮转、资源上限、不使用 `privileged` 模式。
+
+调试远程服务时不要开放公网端口，使用 SSH 隧道：
 
 ```bash
-# 查看日志
+ssh -L 6379:127.0.0.1:6379 user@服务器   # Redis
+ssh -L 3306:127.0.0.1:3306 user@服务器   # MySQL
+ssh -L 9200:127.0.0.1:9200 user@服务器   # Elasticsearch
+```
+
+云安全组只应开放 `22/80/443`。
+
+## 日常运维
+
+```bash
+# 状态
+docker compose ps
+
+# 日志
 docker compose logs -f --tail 200
 
-# 查看健康状态
-docker inspect --format '{{.State.Health.Status}}' <容器名>
+# 健康检查
+docker inspect --format '{{.State.Health.Status}}' redis
+
+# 重建并应用配置
+docker compose up -d --build
 
 # 停止但保留数据
 docker compose stop
 docker compose down
-
-# 更新配置后重建
-./run.sh
 ```
 
-### 关于 `docker compose down -v`
+> ⚠️ 不要在生产环境执行 `docker compose down -v`。`-v` 会删除 Compose 管理的命名卷，生产脚本里不应出现。
 
-**不要在生产环境使用 `docker compose down -v`。** `-v` 会删除 Compose 管理的命名卷；本项目虽然主要使用 bind mount（`./data`），但该命令仍然是危险操作，生产脚本中不要出现。
-
-### 备份
-
-- Redis：`BGSAVE` 后复制 `dump.rdb`，或冷备 `data/`
-- MySQL：`mysqldump --single-transaction`，不要复制运行中的 `data/`
-- Elasticsearch：快照 API，或停止容器后冷备 `data/`
-- Nginx：配置在仓库中；TLS 证书在宿主机的 `/etc/letsencrypt`，需要单独备份
-
-具体命令见各服务 README。
-
-### 从外网访问（调试）
-
-不要开放 `6379` / `3306` / `9200` 到公网，使用 SSH 隧道：
+Nginx 的模板在容器启动时渲染；修改模板或 `.env` 后需要：
 
 ```bash
-# Redis
-ssh -L 6379:127.0.0.1:6379 user@服务器
-
-# MySQL
-ssh -L 3306:127.0.0.1:3306 user@服务器
-
-# Elasticsearch
-ssh -L 9200:127.0.0.1:9200 user@服务器
+cd nginx
+docker compose up -d --force-recreate
 ```
 
-然后本地连 `127.0.0.1:对应端口`。
+升级前先备份。各服务的升级注意事项见其 README；跨大版本时不要直接复用旧数据目录。
 
-## 安全清单
+## 备份与恢复
 
-- [ ] `.env` 不提交、不发给别人，权限 `600`
-- [ ] 只有 Nginx 暴露 `80/443`，其他服务保持 `127.0.0.1`
-- [ ] 密码用 `openssl rand -hex 24` 或更强的方式生成
-- [ ] 不改 `ports` 为 `"6379:6379"` / `"3306:3306"` / `"9200:9200"`
-- [ ] 云安全组只开放 22/80/443
-- [ ] MySQL 网站账号不用 `root`；Elasticsearch 不用 `elastic`
-- [ ] 不启用 Elasticsearch 的 CORS，不让浏览器直连
-- [ ] 定期备份，并实际演练一次恢复
-- [ ] 不用 `docker compose down -v`
-- [ ] 宿主机设置 `vm.max_map_count`（Elasticsearch）
+| 服务 | 推荐方式 |
+| --- | --- |
+| Redis | `BGSAVE` 后复制 `dump.rdb`，或停止容器后冷备 `data/` |
+| MySQL | `mysqldump --single-transaction --routines --triggers --events` |
+| Elasticsearch | 快照 API，或停止容器后冷备 `data/` |
+| Nginx | 配置在仓库中；TLS 证书在宿主机的 `/etc/letsencrypt` |
 
-## 版本与升级
+原则：
 
-| 服务 | 当前版本 | 升级注意 |
-| --- | --- | --- |
-| Nginx | `nginx:stable-alpine` | stable 分支跟随安全补丁；需要可复现时固定具体版本 |
-| Redis | 7.4 系列 | 小版本可直接升级；跨大版本先备份并阅读官方说明 |
-| MySQL | 8.4 LTS | 小版本可直接升级；跨大版本（9.x）前备份并确认客户端兼容 |
-| Elasticsearch | 8.19.8 | 8.x 小版本可直接升级；ES 8 不能直接读取 7.x 数据目录 |
+1. 不要直接复制运行中的数据库数据目录。
+2. 备份要落到另一块磁盘、另一台机器或对象存储。
+3. 定期实际演练一次恢复，而不是只确认备份文件存在。
 
-升级前一律先备份。数据库类服务不支持降级数据目录。
+具体命令见 [MySQL](mysql/README.md)、[Redis](redis/README.md)、[Elasticsearch](elasticsearch/README.md) 的 README。
 
-## 许可
+## 常见问题
 
-个人部署配置，按需使用。
+**为什么不把所有服务写进一个 compose 文件？**
+
+单机场景下也可以，但拆开后每个服务可以独立重启、备份和升级，误操作 `down` 的影响范围更小；网络也按服务隔离，只有需要通信的容器才加入对应网络。
+
+**这套配置能直接用于生产吗？**
+
+它提供了单机生产的最小基线：安全默认值、持久化、健康检查、备份路径和升级说明。真正上线还需要域名和 TLS、监控告警、定期备份演练、系统补丁和故障预案。单节点本身是单点故障。
+
+**网站不在 Docker 里怎么办？**
+
+用宿主机 `apt install nginx` 反向代理到网站端口即可，不需要本仓库的 Nginx 容器。如果坚持用容器 Nginx，需要 `host.docker.internal` 和 `extra_hosts`，详见 [nginx/README.md](nginx/README.md)。
+
+**为什么端口只绑定 `127.0.0.1`？**
+
+公网暴露的 Redis / MySQL / Elasticsearch 会在很短时间内被扫描和爆破。容器之间通过 Docker 网络通信，不需要走宿主机公网端口；外部调试用 SSH 隧道。原理见 [redis/docs/networking.md](redis/docs/networking.md)。
+
+**内存不够怎么办？**
+
+按服务 README 下调 Elasticsearch 堆、MySQL 缓冲池和 Redis `maxmemory`，或拆分到不同机器。2 GB 机器不建议同时运行全部服务。
+
+**数据目录提示权限错误？**
+
+Redis / MySQL / Elasticsearch 镜像以非 root 用户运行；`run.sh` 会创建数据目录，必要时按各 README 执行 `chown`。不要用 `chmod -R 777` 解决权限问题。
+
+## 项目结构
+
+```text
+env-deploy/
+├── nginx/                  # TLS、反向代理、静态文件
+│   ├── docker-compose.yml
+│   ├── templates/default.conf.template
+│   ├── .env.example
+│   └── run.sh
+├── redis/                  # 缓存、会话
+│   ├── docker-compose.yml
+│   ├── conf/redis.conf
+│   ├── docs/networking.md  # 容器网络与 127.0.0.1 原理
+│   ├── .env.example
+│   └── run.sh
+├── mysql/                  # 业务数据库
+│   ├── docker-compose.yml
+│   ├── Dockerfile
+│   ├── conf/my.cnf
+│   ├── .env.example
+│   └── run.sh
+├── elasticsearch/          # 全文搜索
+│   ├── docker-compose.yml
+│   ├── config/elasticsearch.yml
+│   ├── .env.example
+│   └── run.sh
+├── docs/
+│   └── linux-commands.md   # 常用 Linux 命令速查
+├── .gitattributes
+└── README.md
+```
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [nginx/README.md](nginx/README.md) | 接入网站容器、HTTPS/certbot、静态站、排错 |
+| [redis/README.md](redis/README.md) | 持久化、备份、内存策略、生产命令限制 |
+| [mysql/README.md](mysql/README.md) | 初始化账号、备份恢复、字符集、内存调优 |
+| [elasticsearch/README.md](elasticsearch/README.md) | 单节点安全配置、磁盘/内存、备份与升级 |
+| [redis/docs/networking.md](redis/docs/networking.md) | `bind`、`ports`、`127.0.0.1` 与容器网络 |
+| [docs/linux-commands.md](docs/linux-commands.md) | 服务器日常命令、Docker 运维、危险命令清单 |
+
+## 贡献
+
+欢迎提 Issue 和 PR，但请保持这个仓库的定位：**单机、可读、可维护，不引入不必要的复杂性**。
+
+提交前请确认：
+
+- 不包含真实密码、证书、私钥或 `data/` 数据
+- `docker compose config` 能通过
+- 文本文件使用 LF（仓库已配置 `.gitattributes`）
+- 修改行为时同步更新对应 README
+- 新增服务时说明端口、网络、数据目录和备份方式
+
+## 许可证
+
+本仓库是个人部署配置与文档，**当前未声明开源许可证**。如果你希望复用、分发或用于商业项目，请先联系作者。
+
+如果计划正式开源，建议补充 `LICENSE`（如 MIT 或 Apache-2.0），再在 README 中加入对应徽章。
+
+---
+
+如果这套配置对你有帮助，欢迎点一个 Star。
