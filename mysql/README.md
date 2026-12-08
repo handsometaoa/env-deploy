@@ -31,7 +31,65 @@ chmod 600 .env
 docker compose ps   # 等待 STATUS 变成 healthy
 ```
 
-首次启动会初始化数据目录、创建 `MYSQL_DATABASE` 和 `MYSQL_USER`，通常需要 20～40 秒。
+首次启动会初始化数据目录并创建 `MYSQL_USER` 账号，通常需要 20～40 秒。默认**不建库**：`MYSQL_DATABASE` 留空，库和授权按下一节手动创建。
+
+## 建库与授权
+
+`MYSQL_DATABASE` 默认留空，初始化时不创建任何数据库。需要几个库就手动建几个，并且只把对应库的权限授予对应账号。
+
+先为每个库生成一个密码（只含字母和数字，避免 shell 和连接串的转义问题）：
+
+```bash
+openssl rand -hex 24   # site 库账号密码
+openssl rand -hex 24   # blog 库账号密码
+```
+
+进入数据库：
+
+```bash
+docker compose exec mysql mysql -uroot -p
+```
+
+执行下面的 SQL，把 `站点密码`、`博客密码` 换成刚生成的值：
+
+```sql
+-- site 库
+CREATE DATABASE site CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS 'site'@'%' IDENTIFIED BY '站点密码';
+ALTER USER 'site'@'%' IDENTIFIED BY '站点密码';
+GRANT ALL PRIVILEGES ON site.* TO 'site'@'%';
+
+-- blog 库
+CREATE DATABASE blog CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS 'blog'@'%' IDENTIFIED BY '博客密码';
+ALTER USER 'blog'@'%' IDENTIFIED BY '博客密码';
+GRANT ALL PRIVILEGES ON blog.* TO 'blog'@'%';
+```
+
+校验授权：
+
+```sql
+SHOW GRANTS FOR 'site'@'%';
+SHOW GRANTS FOR 'blog'@'%';
+```
+
+应看到包含 `ALL PRIVILEGES ON site.*` 的授权记录。连接测试：
+
+```bash
+docker compose exec mysql mysql -usite -p -D site -e 'SELECT DATABASE(), CURRENT_USER();'
+```
+
+`-p` 后不要跟密码（会提示输入），否则密码会留在 shell history 里。
+
+说明：
+
+- `site` 账号通常已由 `.env` 的 `MYSQL_USER` 在首次初始化时创建。`CREATE USER IF NOT EXISTS` 遇到已存在的账号不会报错，但也**不会改密码**，所以紧跟一句 `ALTER USER` 把密码统一成这里写的值。
+- 这里设置的密码必须和 `.env` 里的 `MYSQL_PASSWORD` 一致，否则应用用 `.env` 的密码会连不上。改密码要两边一起改：数据库执行 `ALTER USER`，同时更新 `.env`（改 `.env` 本身不会改数据库里的密码）。
+- 一个应用一个库、一个账号，别让多个应用共用一个账号。
+- 只建账号不建库时，账号初始**没有任何权限**。能连上，但查询会报 `Access denied`，必须先 `GRANT`。
+- `GRANT` 立即生效，不需要 `FLUSH PRIVILEGES`（只有直接改 `mysql` 系统表才需要）。
+- 不要把这些真实密码提交进 git。README 里只保留占位符，真实值放进各应用自己的配置文件。
+- 想改成初始化时自动建一个库，在 `.env` 里设置 `MYSQL_DATABASE=site`（只对空的 `data/` 生效）。要自动建多个库，需要另加初始化 SQL：把 `.sql` 放进镜像的 `/docker-entrypoint-initdb.d`（本项目默认不配置该目录，按需在 Dockerfile 里 `COPY`）。
 
 ## 网站应用如何连接
 
@@ -40,9 +98,9 @@ docker compose ps   # 等待 STATUS 变成 healthy
 ```text
 host: 127.0.0.1
 port: 3306
-database: .env 中的 MYSQL_DATABASE（默认 site）
-username: .env 中的 MYSQL_USER（默认 site）
-password: .env 中的 MYSQL_PASSWORD
+database: 自己创建的库名（本项目默认不自动建库）
+username: `.env` 中的 `MYSQL_USER`（默认 site）
+password: `.env` 中的 `MYSQL_PASSWORD`
 ```
 
 ### 情况二：应用在另一个 Docker Compose 项目里
@@ -71,7 +129,7 @@ networks:
 | --- | --- | --- |
 | `image` | `personal-site-mysql:8.4`（基于 `mysql:8.4`） | 8.4 是 LTS 版本，持续接收安全补丁；配置通过镜像固化 |
 | `MYSQL_ROOT_PASSWORD` | 来自 `.env` | root 仅用于管理，网站使用独立账号 |
-| `MYSQL_USER` / `MYSQL_PASSWORD` | 来自 `.env` | 应用最小权限账号，只拥有自己数据库的权限 |
+| `MYSQL_USER` / `MYSQL_PASSWORD` | 来自 `.env` | 应用账号；未设置 `MYSQL_DATABASE` 时初始无权限，需手动 `GRANT` |
 | `ports` | `127.0.0.1:3306:3306` | 只有本机能连，公网不可达 |
 | `bind-address` | `0.0.0.0` | 容器内监听所有网卡，便于 Docker 转发 |
 | `innodb_buffer_pool_size` | `256M` | 容器 1g 内存下的保守值，热点数据缓存 |
@@ -129,13 +187,15 @@ sudo chown -R 999:999 data
 
 ```bash
 mkdir -p backup
+# 库名按实际情况列出，只备份业务库
 docker compose exec -T mysql sh -c \
   'mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" \
    --single-transaction --routines --triggers --events \
-   --databases "$MYSQL_DATABASE"' \
+   --databases site blog' \
   | gzip > "backup/mysql-$(date +%F).sql.gz"
 ```
 
+- `--databases site blog`：库名按实际修改，漏掉的库不会被备份。要连系统库、用户和授权一起备，可换成 `--all-databases`（恢复时会覆盖这些表，仅建议同版本整机恢复）。
 - `--single-transaction`：InnoDB 一致性快照，不锁表
 - 建议放进宿主机 cron 每天执行，并把 `backup/` 同步到另一台机器或对象存储
 
@@ -159,7 +219,7 @@ docker compose start mysql
 
 ## 首次初始化与密码修改
 
-`MYSQL_ROOT_PASSWORD`、`MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_PASSWORD` **只在 data 目录为空时生效**。数据库初始化后再改 `.env`，不会修改已有密码，还可能导致健康检查失败。
+`MYSQL_ROOT_PASSWORD`、`MYSQL_DATABASE`、`MYSQL_USER`、`MYSQL_PASSWORD` **只在 data 目录为空时生效**。其中 `MYSQL_DATABASE` 默认为空（不建库），设置后才在初始化时建库。数据库初始化后再改 `.env`，不会修改已有密码，还可能导致健康检查失败。
 
 修改密码要进数据库执行：
 
@@ -217,7 +277,7 @@ MySQL 8.4 默认使用 `caching_sha2_password`，并默认禁用 `mysql_native_p
 ## 安全清单
 
 - 端口保持 `127.0.0.1` 绑定，公网不可达；云安全组不要放行 3306。
-- 网站使用 `MYSQL_USER`，不要用 root。
+- 网站使用 `MYSQL_USER`，不要用 root；并只 `GRANT` 它自己需要的库。
 - root 默认允许从任意主机连接（`root@'%'`），但端口只在本机回环，实际只有本机/容器网络可达；不要改成 `"3306:3306"`。
 - 密码使用 `openssl rand -hex 24` 生成，`.env` 权限 600 且不入库。
 - `local_infile` 已关闭，`mysqlx` 已关闭。
@@ -233,7 +293,7 @@ MySQL 8.4 默认使用 `caching_sha2_password`，并默认禁用 `mysql_native_p
 
 **容器一直 unhealthy / 启动失败**：先看 `docker logs mysql`。常见原因是 `.env` 缺变量、`data/` 权限不对，或 `my.cnf` 里写了当前版本不支持的参数。
 
-**`Access denied for user`**：确认用户名/密码与 `.env` 一致；注意这些变量只在首次初始化生效，之后改 `.env` 不会改数据库里的密码。
+**`Access denied for user`**：确认用户名/密码与 `.env` 一致；注意这些变量只在首次初始化生效，之后改 `.env` 不会改数据库里的密码。默认不建库，若账号还没 `GRANT` 任何库，也会报这个错，先执行上一节的授权 SQL。
 
 **磁盘被 binlog 占满**：`binlog_expire_logs_seconds` 已设为 7 天；如果业务写入量很大，可再调小或定期清理。
 

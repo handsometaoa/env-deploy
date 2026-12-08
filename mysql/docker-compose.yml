@@ -22,7 +22,9 @@ services:
       TZ: Asia/Shanghai
       # 以下变量只在首次初始化（data 为空）时生效，之后改 .env 不会改数据库密码
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先复制 .env.example 为 .env 并设置 MYSQL_ROOT_PASSWORD}
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-site}
+      # 默认留空：初始化时不建库。需要自动建库时在 .env 里显式设置。
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-}
+      # 只建账号不建库时，该账号初始没有任何权限，需要手动 GRANT
       MYSQL_USER: ${MYSQL_USER:-site}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请先复制 .env.example 为 .env 并设置 MYSQL_PASSWORD}
     ports:
