@@ -103,15 +103,26 @@ services:
 | `healthcheck` | `/healthz` | 容器健康状态 |
 | `logging` | json-file 10m × 3 | 防止日志无限增长 |
 
-模板在容器**启动时**渲染一次到 `/etc/nginx/conf.d/default.conf`。修改模板或 `.env` 后需要重建容器：
+### 模板文件名规则
 
-```bash
-docker compose up -d --force-recreate
-# 或
-docker compose restart nginx
-```
+`/etc/nginx/templates` 下所有以 `.template` 结尾的文件，会在容器启动时渲染到 `/etc/nginx/conf.d/`，输出文件名为去掉 `.template` 后的名字：
 
-单纯修改已渲染文件才用 `nginx -s reload`；模板改动必须重建，否则不会重新执行 envsubst。
+- `default.conf.template` → `default.conf`，正好**覆盖官方镜像自带的默认站点**。保留这个名字，你的 `server` 块才是 80 端口唯一的站点。
+- 改成别的名字（如 `app.conf.template`）会和镜像自带的 `default.conf` 并存：两个 `server` 都监听 80，按文件名排序自带的在前，`SERVER_NAME=_` 的兜底请求和 `/healthz` 会落到它上面，健康检查直接 404。要改名就得同时删掉自带文件，没必要。
+- 改文件名后 `docker compose restart` 不够：容器文件系统里旧的 `default.conf` 不会被清理，会和新文件并存，必须 `up -d --force-recreate`。
+- 需要多个站点时，再加 `blog.conf.template` 等文件即可，但要自己规划 `server_name`，并保证只有一个 `default_server`。
+
+模板目录、后缀和输出目录可用 `NGINX_ENVSUBST_TEMPLATE_DIR`、`NGINX_ENVSUBST_TEMPLATE_SUFFIX`、`NGINX_ENVSUBST_OUTPUT_DIR` 修改，默认就是上面这套。
+
+模板在容器**启动时**渲染到 `/etc/nginx/conf.d/default.conf`，不同改动对应不同命令：
+
+| 改了什么 | 命令 | 说明 |
+| --- | --- | --- |
+| `templates/*.template` | `docker compose restart nginx` | 重启会重新执行 envsubst；用 `up -d --force-recreate` 也一样 |
+| `.env`（`APP_HOST` 等） | `docker compose up -d --force-recreate` | 环境变量在创建容器时固定，`restart` **不会**读到新值 |
+| 容器内已渲染的 `default.conf` | `nginx -t` 后 `nginx -s reload` | 只重载，不重新渲染；容器重建后丢失 |
+
+`./run.sh` 执行的就是 `up -d --force-recreate`，上面两类文件改动都能覆盖。`nginx -s reload` 不会重新渲染模板。
 
 ## HTTPS（Let's Encrypt）
 
@@ -229,7 +240,7 @@ docker compose exec -T nginx wget -qO- http://web:3000/healthz
 
 **WebSocket 连不上**：确认应用支持升级，且 Nginx 已带 `Upgrade` / `Connection` 头；HTTPS 下应用应使用 `wss://`。
 
-**改了配置不生效**：模板是在容器启动时渲染的，执行 `docker compose up -d --force-recreate`，不是只 `reload`。
+**改了配置不生效**：模板是在容器启动时渲染的。只改模板可以 `docker compose restart nginx`；改过 `.env` 必须 `docker compose up -d --force-recreate`，单靠 `restart` 或 `nginx -s reload` 都不会生效。
 
 **证书续期后浏览器仍显示旧证书**：确认 deploy hook 执行了 `nginx -s reload`，或手动重载。
 
